@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Flow Studio</title>
+    <!--__INLINE_CSS__-->
+  </head>
+  <body>
+    <div id="app" class="studio-shell">
+      <!-- Top Minimalist Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btn-toggle-dock" class="icon-btn" title="折叠/展开左侧项目与素材坞">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+              <rect x="2.5" y="3.5" width="15" height="13" rx="2.5"></rect>
+              <line x1="7.5" y1="3.5" x2="7.5" y2="16.5"></line>
+            </svg>
+          </button>
+
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+                <defs>
+                  <linearGradient id="flowGrad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#60a5fa" />
+                    <stop offset="52%" stop-color="#a78bfa" />
+                    <stop offset="100%" stop-color="#f472b6" />
+                  </linearGradient>
+                </defs>
+                <path d="M5 17.5C5 12.2 8.8 7.5 14.5 6.3L19 5.5C19 10.8 15.2 15.5 9.5 16.7L5 17.5Z" fill="url(#flowGrad)" />
+                <circle cx="17.5" cy="17.5" r="2.6" fill="url(#flowGrad)" opacity="0.85" />
+              </svg>
+            </span>
+            <span class="brand-title">Flow Studio</span>
+          </div>
+
+          <div class="divider-v"></div>
+
+          <div class="project-pill-wrap">
+            <select id="select-project-top" class="project-select" title="切换项目"></select>
+          </div>
+
+          <div class="filter-tabs" role="tablist">
+            <button class="filter-tab active" data-filter="all">全部</button>
+            <button class="filter-tab" data-filter="web">网页同步</button>
+            <button class="filter-tab" data-filter="favorite">收藏</button>
+            <button class="filter-tab" data-filter="edits">改图/蒙版</button>
+          </div>
+
+          <div class="search-wrap">
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6">
+              <circle cx="9" cy="9" r="5.5"></circle>
+              <line x1="13.2" y1="13.2" x2="17" y2="17"></line>
+            </svg>
+            <input id="input-search" type="search" placeholder="搜索提示词 / 模型 / 素材…" />
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="mode-switch" role="group" title="切换工作模式：网页同步共享 flow.google.com 积分与记录；Gemini API 走独立 API 额度">
+            <button id="btn-mode-web" class="mode-btn active" data-work-mode="web-sync">🌐 网页同步</button>
+            <button id="btn-mode-api" class="mode-btn" data-work-mode="api">⚡ Gemini API</button>
+          </div>
+
+          <button id="btn-bridge" class="account-pill" title="配置 Chrome 同步桥与绑定 Flow 网页项目">
+            <span id="bridge-dot" class="status-dot warn"></span>
+            <span id="bridge-label">同步桥</span>
+            <span id="bridge-meta" class="mono-subtle"></span>
+          </button>
+
+          <button id="btn-open-flow-web" class="icon-btn" title="在浏览器打开绑定的 Flow 网页项目">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6">
+              <path d="M11 4h5v5"></path>
+              <line x1="9" y1="11" x2="16" y2="4"></line>
+              <path d="M15 11v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h4"></path>
+            </svg>
+          </button>
+
+          <button id="btn-account" class="account-pill" title="切换或管理 Gemini API Key / 中转账号">
+            <span id="account-dot" class="status-dot idle"></span>
+            <span id="account-label">API 账号</span>
+            <span id="account-hint" class="mono-subtle"></span>
+            <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6">
+              <polyline points="5 8 10 13 15 8"></polyline>
+            </svg>
+          </button>
+
+          <button id="btn-theme" class="icon-btn" title="切换外观主题">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+              <circle cx="10" cy="10" r="4"></circle>
+              <line x1="10" y1="2" x2="10" y2="4"></line>
+              <line x1="10" y1="16" x2="10" y2="18"></line>
+              <line x1="2" y1="10" x2="4" y2="10"></line>
+              <line x1="16" y1="10" x2="18" y2="10"></line>
+            </svg>
+          </button>
+
+          <button id="btn-settings" class="icon-btn" title="设置与导出目录">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+              <circle cx="10" cy="10" r="2.6"></circle>
+              <path d="M16.2 10a6.2 6.2 0 0 0-.1-1l1.6-1.2-1.5-2.6-1.9.6a6.4 6.4 0 0 0-1.7-1l-.3-2h-3l-.3 2a6.4 6.4 0 0 0-1.7 1l-1.9-.6-1.5 2.6L5.5 9a6.2 6.2 0 0 0 0 2l-1.6 1.2 1.5 2.6 1.9-.6a6.4 6.4 0 0 0 1.7 1l.3 2h3l.3-2a6.4 6.4 0 0 0 1.7-1l1.9.6 1.5-2.6-1.6-1.2c.1-.3.1-.7.1-1Z"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Workspace Body -->
+      <div class="workspace-body">
+        <!-- Left Collapsible Dock: Projects & Ingredients -->
+        <aside id="left-dock" class="left-dock">
+          <div class="dock-section">
+            <div class="dock-section-head">
+              <span>项目空间</span>
+              <button id="btn-new-project" class="mini-btn">+ 新建</button>
+            </div>
+            <div id="project-list" class="project-list"></div>
+          </div>
+
+          <div class="dock-section dock-ingredients">
+            <div class="dock-section-head">
+              <span>Ingredients 参考素材</span>
+              <button id="btn-upload-ingredient" class="mini-btn">+ 上传</button>
+              <input id="file-ingredient-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden />
+            </div>
+
+            <div class="category-pills" id="ingredient-cat-pills">
+              <button class="cat-pill active" data-cat="all">全部</button>
+              <button class="cat-pill" data-cat="character">角色</button>
+              <button class="cat-pill" data-cat="scene">场景</button>
+              <button class="cat-pill" data-cat="style">画风</button>
+              <button class="cat-pill" data-cat="prop">道具</button>
+            </div>
+
+            <div id="ingredient-dropzone" class="ingredient-dropzone">
+              拖入图片直接添加为 @参考素材
+            </div>
+
+            <div id="ingredient-list" class="ingredient-list"></div>
+          </div>
+        </aside>
+
+        <!-- Main Gallery Canvas + Floating Bottom Composer -->
+        <main id="canvas-main" class="canvas-main">
+          <div id="gallery-scroll" class="gallery-scroll">
+            <div id="gallery-header-strip" class="gallery-header-strip"></div>
+            <div id="gallery-grid" class="gallery-grid"></div>
+          </div>
+
+          <!-- Floating Frosted Prompt Composer Pill -->
+          <div class="composer-dock">
+            <div id="mention-popover" class="mention-popover hidden"></div>
+            <div class="composer-card" id="composer-card">
+              <div id="composer-refs" class="composer-refs"></div>
+
+              <div class="composer-input-row">
+                <textarea
+                  id="prompt-input"
+                  rows="2"
+                  placeholder="描述你想生成的画面，输入 @ 可直接引用 Ingredients 素材…（⌘/Ctrl + Enter 生成）"
+                ></textarea>
+              </div>
+
+              <div class="composer-controls">
+                <div class="composer-pills" id="composer-pills">
+                  <button id="btn-pick-ref" class="ctrl-pill" title="从素材库挂载或上传参考图">
+                    <span>@ 素材</span>
+                  </button>
+
+                  <span id="composer-web-badge" class="ctrl-pill hidden" style="border-color:rgba(96,165,250,0.45);background:var(--accent-soft);color:var(--accent);font-weight:500;" title="通过已登录 Chrome Flow 项目生图，100% 消耗网页端 Flow 积分并自动同步记录">
+                    🌐 Flow 网页引擎
+                  </span>
+
+                  <div class="ctrl-select-wrap" id="wrap-select-model" title="选择模型或使用自定义模型">
+                    <select id="select-model" class="ctrl-select"></select>
+                  </div>
+
+                  <button id="btn-custom-model" class="ctrl-pill icon-only" title="手动输入自定义模型 ID / 刷新模型列表">
+                    <span>✎</span>
+                  </button>
+
+                  <div class="ctrl-select-wrap" title="画幅比例">
+                    <select id="select-ratio" class="ctrl-select">
+                      <option value="16:9">16:9 横屏</option>
+                      <option value="9:16">9:16 竖屏</option>
+                      <option value="1:1">1:1 方形</option>
+                      <option value="3:2">3:2 摄影</option>
+                      <option value="2:3">2:3 人像</option>
+                      <option value="4:3">4:3 经典</option>
+                      <option value="3:4">3:4 竖版</option>
+                      <option value="21:9">21:9 电影</option>
+                      <option value="4:5">4:5 社媒</option>
+                      <option value="5:4">5:4 画幅</option>
+                    </select>
+                  </div>
+
+                  <div class="ctrl-select-wrap" title="输出分辨率档位">
+                    <select id="select-size" class="ctrl-select">
+                      <option value="1K">1K</option>
+                      <option value="2K" selected>2K</option>
+                      <option value="4K">4K</option>
+                    </select>
+                  </div>
+
+                  <div class="ctrl-select-wrap" title="单次批量生成张数">
+                    <select id="select-batch" class="ctrl-select">
+                      <option value="1">×1 张</option>
+                      <option value="2">×2 张</option>
+                      <option value="3">×3 张</option>
+                      <option value="4">×4 张</option>
+                    </select>
+                  </div>
+
+                  <div class="ctrl-select-wrap" id="wrap-select-bg" title="背景模式">
+                    <select id="select-bg" class="ctrl-select">
+                      <option value="auto">自动背景</option>
+                      <option value="opaque">不透明</option>
+                      <option value="transparent">透明底 PNG</option>
+                    </select>
+                  </div>
+                </div>
+
+                <button id="btn-generate" class="btn-generate">
+                  <span class="gen-spark" id="btn-generate-icon">✦</span>
+                  <span id="btn-generate-text">生成</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+
+      <!-- Stage Modal: Full-Res View / Compare / Multi-Turn Edit / Canvas Mask Inpainting -->
+      <div id="stage-overlay" class="modal-overlay hidden">
+        <div class="stage-shell">
+          <div class="stage-viewport-col">
+            <div class="stage-toolbar">
+              <div class="stage-mode-tabs">
+                <button class="stage-tab active" data-stage-mode="view">原图检视</button>
+                <button class="stage-tab" data-stage-mode="compare" id="btn-stage-compare">前后对比</button>
+                <button class="stage-tab" data-stage-mode="mask" id="btn-stage-mask">画笔蒙版局改</button>
+              </div>
+
+              <div id="mask-tools" class="mask-tools hidden">
+                <button id="btn-mask-brush" class="tool-chip active" title="画笔涂抹待修改区域">画笔</button>
+                <button id="btn-mask-eraser" class="tool-chip" title="橡皮擦除蒙版">橡皮</button>
+                <label class="brush-slider-wrap" title="笔刷半径（快捷键 [ / ]）">
+                  <span>笔刷</span>
+                  <input id="input-brush-size" type="range" min="8" max="140" value="38" />
+                  <span id="label-brush-size" class="mono-subtle">38</span>
+                </label>
+                <button id="btn-mask-undo" class="tool-chip" title="撤销上一笔 (⌘Z)">撤销</button>
+                <button id="btn-mask-invert" class="tool-chip" title="反选蒙版区域">反选</button>
+                <button id="btn-mask-clear" class="tool-chip" title="清空蒙版">清空</button>
+              </div>
+
+              <div class="stage-toolbar-right">
+                <span id="stage-telemetry" class="mono-subtle"></span>
+                <button id="btn-close-stage" class="icon-btn" title="关闭精修舞台 (Esc)">✕</button>
+              </div>
+            </div>
+
+            <div class="stage-canvas-area" id="stage-canvas-area">
+              <div id="stage-loading" class="stage-loading hidden">正在加载无损原图…</div>
+
+              <!-- View Mode -->
+              <div id="stage-view-pane" class="stage-pane">
+                <img id="stage-main-img" class="stage-img" alt="原图预览" />
+              </div>
+
+              <!-- Compare Slider Mode -->
+              <div id="stage-compare-pane" class="stage-pane hidden">
+                <div class="compare-frame" id="compare-frame">
+                  <img id="compare-after-img" class="compare-img" alt="修改后" />
+                  <div class="compare-before-clip" id="compare-before-clip">
+                    <img id="compare-before-img" class="compare-img" alt="修改前" />
+                  </div>
+                  <div class="compare-divider" id="compare-divider">
+                    <div class="compare-handle">⇆</div>
+                  </div>
+                  <span class="compare-badge left">修改前</span>
+                  <span class="compare-badge right">当前版本</span>
+                </div>
+              </div>
+
+              <!-- Brush Mask Inpainting Mode -->
+              <div id="stage-mask-pane" class="stage-pane hidden">
+                <div class="mask-board" id="mask-board">
+                  <canvas id="mask-base-canvas"></canvas>
+                  <canvas id="mask-draw-canvas"></canvas>
+                  <div id="mask-cursor" class="mask-cursor hidden"></div>
+                </div>
+                <div class="mask-hint-bar">
+                  红色涂抹区为局改目标区，未涂抹区保持原图不变 · 快捷键 <code>[</code> / <code>]</code> 调大小 · <code>⌘Z</code> 撤销
+                </div>
+              </div>
+            </div>
+
+            <!-- Multi-turn Version Strip -->
+            <div id="stage-chain-strip" class="stage-chain-strip hidden"></div>
+          </div>
+
+          <aside class="stage-inspector-col">
+            <div id="stage-inspector-content" class="stage-inspector-content"></div>
+
+            <div class="stage-edit-composer">
+              <div class="stage-edit-head">
+                <span id="stage-edit-title">多轮对话改图</span>
+                <div class="stage-edit-opts">
+                  <select id="stage-edit-size" class="ctrl-select compact">
+                    <option value="1K">1K</option>
+                    <option value="2K">2K</option>
+                    <option value="4K">4K</option>
+                  </select>
+                  <select id="stage-edit-bg" class="ctrl-select compact">
+                    <option value="auto">背景自动</option>
+                    <option value="opaque">不透明</option>
+                    <option value="transparent">透明底</option>
+                  </select>
+                </div>
+              </div>
+              <textarea
+                id="stage-edit-input"
+                rows="3"
+                placeholder="输入修改指令，例如：把天空换成暴雨前的紫红色晚霞，保留主体构图与光影…（可 @引用素材）"
+              ></textarea>
+              <div class="stage-edit-actions">
+                <button id="btn-stage-upscale-2k" class="btn-secondary small" title="无损放大至 2K">放大 2K</button>
+                <button id="btn-stage-upscale-4k" class="btn-secondary small" title="无损放大至 4K">放大 4K</button>
+                <button id="btn-stage-submit-edit" class="btn-primary">执行改图</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+
+      <!-- Generic Modal (Accounts / Settings / Custom Model / Export / Add Ingredient / New Project) -->
+      <div id="dialog-overlay" class="modal-overlay hidden">
+        <div class="dialog-card" id="dialog-card">
+          <div class="dialog-head">
+            <h2 id="dialog-title">标题</h2>
+            <button id="btn-close-dialog" class="icon-btn">✕</button>
+          </div>
+          <div id="dialog-body" class="dialog-body"></div>
+        </div>
+      </div>
+
+      <!-- Toast Container -->
+      <div id="toast-root" class="toast-root"></div>
+    </div>
+
+    <!--__INLINE_JS__-->
+  </body>
+</html>

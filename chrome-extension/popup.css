@@ -1,0 +1,108 @@
+body {
+  margin: 0;
+  width: 330px;
+  background: #0f1118;
+  color: #f1f5f9;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+  font-size: 12px;
+}
+
+.wrap {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+}
+
+.badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #1e2433;
+  color: #94a3b8;
+}
+
+.badge.ok {
+  background: rgba(52, 211, 153, 0.16);
+  color: #34d399;
+}
+
+.badge.err {
+  background: rgba(248, 113, 113, 0.16);
+  color: #f87171;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field span {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+input,
+textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #171b26;
+  color: #f8fafc;
+  padding: 7px 9px;
+  font-size: 12px;
+  outline: none;
+}
+
+input:focus,
+textarea:focus {
+  border-color: #7aa2ff;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+button {
+  flex: 1;
+  height: 33px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.btn-primary {
+  border: none;
+  background: linear-gradient(135deg, #5ea2ff, #9b7bff 60%, #ec77c5);
+  color: #fff;
+}
+
+.btn-sec {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #1a1f2d;
+  color: #e2e8f0;
+  font-weight: 500;
+}
+
+.msg {
+  font-size: 11px;
+  color: #94a3b8;
+  min-height: 16px;
+  line-height: 1.4;
+}

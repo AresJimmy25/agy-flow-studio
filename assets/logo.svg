@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="16" y1="16" x2="112" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#171b2e"/>
+      <stop offset="100%" stop-color="#0d101b"/>
+    </linearGradient>
+    <linearGradient id="ribbonMain" x1="26" y1="98" x2="104" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="48%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#f472b6"/>
+    </linearGradient>
+    <linearGradient id="ribbonSub" x1="42" y1="100" x2="98" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#c084fc"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="104" height="104" rx="28" fill="url(#bgGrad)" stroke="url(#ribbonMain)" stroke-width="3" stroke-opacity="0.72"/>
+  <path d="M30 88C31 59 50 38 78 33L97 30C96 59 77 80 49 85L30 88Z" fill="url(#ribbonMain)"/>
+  <path d="M48 93C52 76 66 64 85 60L96 58C92 75 78 87 59 91L48 93Z" fill="url(#ribbonSub)" fill-opacity="0.78"/>
+  <circle cx="88" cy="88" r="9.5" fill="url(#ribbonMain)"/>
+</svg>

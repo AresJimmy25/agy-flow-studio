@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Flow Studio → Antigravity</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="head">
+        <strong>Flow Studio 同步桥</strong>
+        <span id="status-badge" class="badge">未检测</span>
+      </div>
+
+      <label class="field">
+        <span>一键粘贴 Antigravity 配对配置（JSON）</span>
+        <textarea id="paste-json" rows="3" placeholder='在 Antigravity Flow Studio 点击「同步桥」复制完整配置粘贴至此…'></textarea>
+      </label>
+
+      <div class="row">
+        <label class="field" style="width:92px;">
+          <span>端口</span>
+          <input id="input-port" type="number" value="47822" />
+        </label>
+        <label class="field" style="flex:1;">
+          <span>配对 Token</span>
+          <input id="input-token" type="password" placeholder="flw_..." />
+        </label>
+      </div>
+
+      <label class="field">
+        <span>绑定的 Flow 网页项目链接</span>
+        <input id="input-project-url" type="url" placeholder="https://flow.google.com/project/..." />
+      </label>
+
+      <div class="actions">
+        <button id="btn-save" class="btn-primary">保存并测试连接</button>
+      </div>
+
+      <div class="actions secondary">
+        <button id="btn-open-flow" class="btn-sec">打开绑定项目 ↗</button>
+        <button id="btn-sync-tab" class="btn-sec">立即同步当前页</button>
+      </div>
+
+      <div id="msg" class="msg"></div>
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>
