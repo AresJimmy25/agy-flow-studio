@@ -167,6 +167,7 @@ export interface QueuedWebDownload {
   imageId?: string;
   externalId?: string;
   sourceUrl?: string;
+  contentHash?: string;
   flowProjectUrl?: string;
   resolution: ImageSize;
   subDir: string;

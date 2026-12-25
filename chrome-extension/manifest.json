@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Flow Studio → Antigravity 同步桥",
-  "version": "1.2.0",
+  "version": "1.2.2",
   "description": "在 flow.google.com 项目页中将生成记录与原图同步到 Antigravity 左侧栏 Flow Studio，并接收从 Antigravity 投喂的提示词（100% 共享网页端 Flow 积分）。",
   "permissions": ["storage", "tabs", "alarms", "downloads"],
   "host_permissions": [

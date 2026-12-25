@@ -6,7 +6,7 @@
     <img alt="Platform" src="https://img.shields.io/badge/Platform-Google%20Antigravity%20MCP%20App-60a5fa?style=flat-square" />
     <img alt="Flow Sync" src="https://img.shields.io/badge/Flow%20Web-Chrome%20MV3%20Sync%20Bridge-a78bfa?style=flat-square" />
     <img alt="Models" src="https://img.shields.io/badge/Models-Nano%20Banana%20%2F%20Imagen%204-f472b6?style=flat-square" />
-    <img alt="Version" src="https://img.shields.io/badge/Version-1.2.0-64748b?style=flat-square" />
+    <img alt="Version" src="https://img.shields.io/badge/Version-1.2.2-64748b?style=flat-square" />
     <img alt="License" src="https://img.shields.io/badge/License-MIT-10b981?style=flat-square" />
   </p>
 </div>
@@ -43,10 +43,10 @@
 - **绑定指定 Flow 项目**：支持绑定任意 `https://flow.google.com/project/<project-id>` 链接，自动按项目归组并支持多窗口 `leader/follower` 协同。
 - **全参数自动对齐网页面板**：自动点开 Flow 的「设置触发器」，同步切换 **图片模式**、**模型系列（Nano Banana 2 / Nano Banana Pro / Nano Banana 3 / Imagen 4）**、**宽高比**、**1K / 2K 分辨率** 与 **x1–x4 生成张数**。
 - **脉冲高亮与自动回流**：严格尊重 Google 对「开始生成」按钮的 `isTrusted` 防自动化与人机校验，不绕过、不窃取 Cookie；配齐参数与提示词后唤起标签页并脉冲高亮「开始生成 →」，出图后通过同源/多图床策略自动抓取原图并去重回传（画廊 1.5s 实时增量刷新，同步体上限提升至 `80 MiB` 以承载 8K 原图）。
-- **v1.2.0 新增 · 网页 8K 高分辨率批量原图下载**：
-  - **MCP 工具排队（`flow_download_web_8k`）**：支持在对话中按 `items`（含 `assetId` / `imageId` / `externalId` / `sourceUrl`）或 `imageIds` 批量排队触发 `1K / 2K / 4K / 8K`（默认 `8K`）网页下载，或传入 `probeOnly: true` 探测网页 8K 下载控件 DOM 诊断信息。
-  - **网页悬浮条「8K 批量」抽屉**：Chrome MV3 扩展 v1.2.0 新增 `downloads` 权限与页面内 **8K 批量** 面板，支持一键 **探测 8K 按钮**、**测试 1 张 8K**、粘贴或 **导入清单 `.json`** 顺序批量下载、**停止** 取消以及实时显示完成/失败进度。
-  - **智能定位与规范命名落盘**：支持跨滚动容器按 `externalId` / `/asb/<token>` / `sourceUrl` 自动定位目标画廊卡片，`2K`/原图直点快捷下载，`4K / 8K` 自动进入大图预览菜单选择对应分辨率并在完成后自动退出预览继续下一张；借助 `chrome.downloads` 规范重命名为 `<subDir>/<assetId>__<imageId>.<ext>`（默认子目录 `Flow-8K`），回执完成后自动读取真实像素尺寸并回填至画廊记录的 `highResPath` / `highResSize`。
+- **v1.2.0 – v1.2.2 · 网页 8K 高分辨率批量原图下载与内容哈希自愈**：
+  - **MCP 工具排队（`flow_download_web_8k`）**：支持在对话中按 `items`（含 `assetId` / `imageId` / `externalId` / `sourceUrl`）或 `imageIds` 批量排队触发 `1K / 2K / 4K / 8K`（默认 `8K`）网页下载，自动继承画廊记录的 `contentHash`，并支持传入 `probeOnly: true` 探测网页 8K 下载控件 DOM 诊断信息。
+  - **网页悬浮条「8K 批量」抽屉（Chrome 扩展 v1.2.2）**：新增 `downloads` 权限与页面内 **8K 批量** 面板，支持一键 **探测 8K 按钮**、**测试 1 张 8K**、粘贴或 **导入清单 `.json`** 顺序批量下载、可靠 **停止** 中断后续队列，以及精确拆分 `成功 / 失败 / 已处理` 的实时进度统计。
+  - **SHA-256 内容哈希自愈 + 懒加载分页定位**：当 `flow.google.com` 轮换图片签名 URL / Token 时，`FlowStore` 同步自动按内容哈希自愈更新 `externalId` 与 `sourceUrl`，扩展侧支持 URL/Token + `crypto.subtle` SHA-256 内容哈希缓存双通道匹配；自动清理残留 Lightbox 并在 Top-3 滚动容器中支持分页等待与视口就绪确认；`2K`/原图直点快捷下载，`4K / 8K` 自动进入大图预览菜单触发并退出继续下一张；按 `<subDir>/<assetId>__<imageId>.<ext>`（默认子目录 `Flow-8K`）规范落盘并回填画廊 `highResPath` / `highResSize`。
   - **严格安全中止**：批量下载全程检测登录态与人机校验提示，遇到校验立即中止并回传诊断，绝不绕过安全验证。
 
 ---

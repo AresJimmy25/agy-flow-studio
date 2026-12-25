@@ -30,7 +30,7 @@ import type {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = resolve(__dirname, '..');
 const EXTENSION_DIR = join(PLUGIN_ROOT, 'chrome-extension');
-const PLUGIN_VERSION = '1.2.0';
+const PLUGIN_VERSION = '1.2.2';
 const APP_URI = 'ui://flow-studio/app.html';
 
 const VALID_ASPECT_RATIOS = new Set<AspectRatio>([

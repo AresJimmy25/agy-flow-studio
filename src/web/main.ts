@@ -37,7 +37,7 @@ import type {
   ThemeOverride,
 } from '../server/types.js';
 
-const app = new App({ name: 'Flow Studio', version: '1.2.0' }, {});
+const app = new App({ name: 'Flow Studio', version: '1.2.2' }, {});
 
 let hostTheme: 'dark' | 'light' = 'dark';
 let canMessageHost = false;

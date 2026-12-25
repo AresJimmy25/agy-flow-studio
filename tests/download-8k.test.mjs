@@ -20,6 +20,19 @@ test('8K queue persists and old state defaults queuedDownloads to []', () => {
   }
 });
 
+test('rotated Flow URLs heal by content hash and downloads inherit contentHash', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'flow-8k-heal-'));
+  try {
+    const store = new FlowStore(dir);
+    const imageDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const first = store.syncWebItem({ externalId: 'old-token', sourceUrl: 'https://x/asb/old=s1600-rw', imageDataUrl });
+    const healed = store.syncWebItem({ externalId: 'new-token', sourceUrl: 'https://x/asb/new=s1600-rw', imageDataUrl });
+    assert.equal(healed.image.externalId, 'new-token');
+    assert.equal(healed.image.sourceUrl, 'https://x/asb/new=s1600-rw');
+    assert.equal(store.enqueueWebDownload({ imageId: first.image.id }).contentHash, first.image.contentHash);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('bridge exposes pending download and acknowledgement endpoints', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'flow-8k-'));
   const oldPort = process.env.FLOW_BRIDGE_PORT;
@@ -54,4 +67,9 @@ test('bridge exposes pending download and acknowledgement endpoints', async (t) 
 test('Chrome extension scripts pass node syntax checking', () => {
   execFileSync(process.execPath, ['--check', 'chrome-extension/background.js']);
   execFileSync(process.execPath, ['--check', 'chrome-extension/content.js']);
+});
+
+test('8K extension release manifest is current', async () => {
+  const manifest = JSON.parse(await (await import('node:fs/promises')).readFile('chrome-extension/manifest.json', 'utf8'));
+  assert.equal(manifest.version, '1.2.2');
 });

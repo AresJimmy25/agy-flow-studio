@@ -13,6 +13,9 @@
   let lastSyncDiag = null;
   let lastDownloadDiag = null;
   let last8kBatch = null;
+  let lastMediaSearchDiag = null;
+  const sha256ByToken = new Map();
+  const tokenByHashPrefix = new Map();
 
   function queryAllDeep(selector, root = document, out = []) {
     if (!root) return out;
@@ -136,45 +139,147 @@
     return match ? match[1].replace(/=s\d+(?:-rw)?$/i, '') : '';
   }
 
+  function collectMatchableMediaNodes() {
+    const out = [];
+    for (const img of queryAllDeep('img')) {
+      if (img.closest?.('#flow-agy-dock')) continue;
+      const src = img.currentSrc || img.src || img.getAttribute('src') || '';
+      if (!src || isExcludedMediaUrl(src)) continue;
+      const r = img.getBoundingClientRect();
+      if (r.width > 0 && r.width < 80 && r.height > 0 && r.height < 80) continue;
+      out.push({ kind: 'img', el: img, src, key: stableKeyForUrl(src), externalId: img.dataset.externalId || img.getAttribute('data-external-id') || img.getAttribute('data-id') || '' });
+    }
+    for (const el of queryAllDeep('[style*="background-image"]')) {
+      if (el.closest?.('#flow-agy-dock')) continue;
+      const m = (getComputedStyle(el).backgroundImage || '').match(/url\(["']?(https?:\/\/[^"')]+|blob:[^"')]+|data:image\/[^"')]+)["']?\)/i);
+      if (m && !isExcludedMediaUrl(m[1])) out.push({ kind: 'bg', el, src: m[1], key: stableKeyForUrl(m[1]) });
+    }
+    return out;
+  }
+
   async function findMediaCardByTarget(target) {
     const wanted = target || {};
     const wantedToken = normalizeFlowMediaToken(wanted.sourceUrl || wanted.externalId || wanted.key || '');
+    const wantedHash = String(target.contentHash || target.previewSha256 || '').trim().toLowerCase();
+    const wantedPrefix = wantedHash.slice(0, 24);
+    const scrollDiag = { containersChecked: 0, maxScrollHeight: 0, clientHeight: 0, stepsTaken: 0, uniqueTokensSeen: [], matchedBy: null };
+    const seenTokens = new Set();
     const matches = (c) => {
       const token = normalizeFlowMediaToken(c.src || c.key || '');
-      return (wanted.externalId && c.externalId === wanted.externalId) ||
-        (wantedToken && token === wantedToken) ||
-        (wanted.sourceUrl && c.src === wanted.sourceUrl) ||
-        (wanted.key && c.key === wanted.key);
+      if (token) seenTokens.add(token);
+      return (wanted.externalId && c.externalId === wanted.externalId) || (wantedToken && token === wantedToken) || (wanted.sourceUrl && c.src === wanted.sourceUrl) || (wanted.key && c.key === wanted.key) || (wantedPrefix && tokenByHashPrefix.get(wantedPrefix) === token);
     };
-    let candidates = collectMediaCandidates();
-    let found = candidates.find(matches);
-    if (found) return found;
-    const ancestors = [];
-    let node = document.scrollingElement;
-    for (const el of queryAllDeep('*')) {
-      if (el.scrollHeight > el.clientHeight + 80 && getComputedStyle(el).overflowY.match(/auto|scroll/i)) ancestors.push(el);
-    }
-    for (const container of [document.scrollingElement, ...ancestors.slice(0, 8)]) {
-      if (!container) continue;
-      if (isBlockedByLoginOrChallenge()) return null;
-      const original = container.scrollTop;
-      for (const direction of [1, -1]) {
-        container.scrollTop = direction > 0 ? 0 : container.scrollHeight;
-        const step = Math.max(320, Math.round(container.clientHeight * 0.8));
-        let previousScrollTop = container.scrollTop;
-        for (let i = 0; i < 90; i += 1) {
-          if (isBlockedByLoginOrChallenge()) return null;
-          candidates = collectMediaCandidates();
-          found = candidates.find(matches);
-          if (found) return found;
-          container.scrollTop += direction * step;
-          await new Promise((r) => setTimeout(r, 250));
-          if (container.scrollTop === previousScrollTop) break;
-          previousScrollTop = container.scrollTop;
-        }
+    const getCandidateSha256 = async (cand) => {
+      const token = normalizeFlowMediaToken(cand.src || cand.key || '');
+      if (token && sha256ByToken.has(token)) return sha256ByToken.get(token);
+      if (!cand.src || !/^https?:/i.test(cand.src)) return '';
+      try {
+        let resp;
+        try { resp = await fetch(cand.src, { credentials: 'include', cache: 'force-cache' }); }
+        catch { resp = await fetch(cand.src, { credentials: 'include' }); }
+        if (!resp.ok) return '';
+        const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', await resp.arrayBuffer()));
+        const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+        if (token) { sha256ByToken.set(token, hex); tokenByHashPrefix.set(hex.slice(0, 24), token); }
+        return hex;
+      } catch { return ''; }
+    };
+    const findMatchInList = async (list) => {
+      const direct = list.find(matches);
+      if (direct) { scrollDiag.matchedBy = wantedPrefix && tokenByHashPrefix.get(wantedPrefix) === normalizeFlowMediaToken(direct.src) ? 'hash_cache' : 'url'; return direct; }
+      if (!wantedPrefix) return null;
+      for (let i = 0; i < list.length; i += 6) {
+        const batch = list.slice(i, i + 6);
+        const hashes = await Promise.all(batch.map((c) => getCandidateSha256(c)));
+        const index = hashes.findIndex((hex) => hex && (hex === wantedHash || hex.startsWith(wantedPrefix)));
+        if (index >= 0) { scrollDiag.matchedBy = sha256ByToken.has(normalizeFlowMediaToken(batch[index].src)) ? 'hash_live' : 'hash_cache'; return batch[index]; }
       }
-      container.scrollTop = original;
+      return null;
+    };
+    const lbBack = visibleInteractive().find((el) => {
+      const r = el.getBoundingClientRect();
+      return /返回按钮|arrow_back/i.test(`${el.getAttribute('aria-label') || ''} ${interactiveText(el)}`) && r.width <= 60 && r.height <= 60;
+    });
+    const lbDownload = visibleInteractive().find((el) => /下载媒体内容/i.test(`${el.getAttribute('aria-label') || ''} ${interactiveText(el)}`));
+    if (lbBack || lbDownload) {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      await new Promise((r) => setTimeout(r, 150));
+      if (lbBack && document.contains(lbBack)) lbBack.click();
+      await new Promise((r) => setTimeout(r, 600));
     }
+    let candidates = collectMatchableMediaNodes();
+    let found = await findMatchInList(candidates);
+    const waitVisible = async (candidate) => {
+      try { candidate.el.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch {}
+      const deadline = Date.now() + 2000;
+      while (Date.now() < deadline) {
+        const r = candidate.el.getBoundingClientRect();
+        if (r.width >= 100 && r.height >= 60) return candidate;
+        candidates = collectMatchableMediaNodes();
+        candidate = await findMatchInList(candidates) || candidate;
+        try { candidate.el.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch {}
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      return candidate;
+    };
+    if (found) {
+      found = await waitVisible(found);
+      lastMediaSearchDiag = { ...scrollDiag, uniqueTokensSeenCount: seenTokens.size, hashedTokensCount: sha256ByToken.size };
+      return { ...found, scrollDiag: lastMediaSearchDiag };
+    }
+    const containers = [];
+    for (const el of queryAllDeep('*')) {
+      if (el.closest?.('#flow-agy-dock')) continue;
+      const style = getComputedStyle(el);
+      if (el.scrollHeight > el.clientHeight + 80 && /auto|scroll/i.test(style.overflowY)) containers.push(el);
+    }
+    const doc = document.scrollingElement;
+    if (doc && doc.scrollHeight > doc.clientHeight + 80 && !containers.includes(doc)) containers.push(doc);
+    containers.sort((x, y) => (y.scrollHeight - y.clientHeight) - (x.scrollHeight - x.clientHeight));
+    for (const container of containers.slice(0, 3)) {
+      if (isBlockedByLoginOrChallenge()) return null;
+      scrollDiag.containersChecked += 1;
+      scrollDiag.maxScrollHeight = Math.max(scrollDiag.maxScrollHeight, container.scrollHeight);
+      scrollDiag.clientHeight = Math.max(scrollDiag.clientHeight, container.clientHeight);
+      container.scrollTop = 0;
+      let previous = -1;
+      let paginationWaits = 0;
+      for (let i = 0; i < 120; i += 1) {
+        candidates = collectMatchableMediaNodes(); found = await findMatchInList(candidates);
+        if (found) {
+          found = await waitVisible(found);
+          lastMediaSearchDiag = { ...scrollDiag, uniqueTokensSeenCount: seenTokens.size, hashedTokensCount: sha256ByToken.size };
+          return { ...found, scrollDiag: lastMediaSearchDiag };
+        }
+        const step = Math.max(220, Math.round(container.clientHeight * 0.5));
+        previous = container.scrollTop;
+        container.scrollTop = Math.min(container.scrollHeight, container.scrollTop + step);
+        container.dispatchEvent(new Event('scroll', { bubbles: false }));
+        scrollDiag.stepsTaken += 1;
+        await new Promise((r) => setTimeout(r, 320));
+        if (container.scrollTop === previous) {
+          const beforeHeight = container.scrollHeight;
+          if (paginationWaits < 3) { paginationWaits += 1; await new Promise((r) => setTimeout(r, 900)); if (container.scrollHeight > beforeHeight) { scrollDiag.maxScrollHeight = Math.max(scrollDiag.maxScrollHeight, container.scrollHeight); continue; } }
+          break;
+        }
+        paginationWaits = 0;
+      }
+      container.scrollTop = container.scrollHeight;
+      for (let i = 0; i < 90; i += 1) {
+        candidates = collectMatchableMediaNodes(); found = await findMatchInList(candidates);
+        if (found) {
+          found = await waitVisible(found);
+          lastMediaSearchDiag = { ...scrollDiag, uniqueTokensSeenCount: seenTokens.size, hashedTokensCount: sha256ByToken.size };
+          return { ...found, scrollDiag: lastMediaSearchDiag };
+        }
+        const previousUp = container.scrollTop;
+        container.scrollTop = Math.max(0, container.scrollTop - Math.max(220, Math.round(container.clientHeight * 0.5)));
+        container.dispatchEvent(new Event('scroll', { bubbles: false }));
+        await new Promise((r) => setTimeout(r, 320));
+        if (container.scrollTop === previousUp) break;
+      }
+    }
+    lastMediaSearchDiag = { ...scrollDiag, uniqueTokensSeenCount: seenTokens.size, hashedTokensCount: sha256ByToken.size };
     return null;
   }
 
@@ -222,7 +327,7 @@
     if (blocked) return { ok: false, blocked, note: blocked };
     const diag = { target, resolution, cardButtons: [], moreMenuItems: [], moreSubMenuItems: [], lightboxButtons: [], lightboxMenuItems: [], chosenElement: null, status: collectVisibleStatusText() };
     const cand = await findMediaCardByTarget(target);
-    if (!cand?.el) { lastDownloadDiag = { ...diag, error: 'media_not_found' }; return { ok: false, note: '未找到目标图片', diag: lastDownloadDiag }; }
+    if (!cand?.el) { lastDownloadDiag = { ...diag, error: 'media_not_found', scrollDiag: lastMediaSearchDiag }; sendHeartbeat(); return { ok: false, note: '未找到目标图片', diag: lastDownloadDiag }; }
     cand.el.scrollIntoView({ block: 'center', behavior: 'instant' });
     const cardRoot = findSingleCardRoot(cand.el);
     const cardButtons = [...cardRoot.querySelectorAll('button, [role="button"]')].filter((el) => getComputedStyle(el).display !== 'none' && !el.querySelector('button') && interactiveText(el).length <= 60);
@@ -1308,12 +1413,14 @@
     }
     if (msg.type === 'FLOW_8K_PROGRESS') {
       const statusEl = document.querySelector('#flow-agy-8k-status');
-      const failed = Number(msg.failed || 0) + (msg.status === 'failed' ? 1 : 0);
-      const failedItems = msg.failedItems || (msg.result?.error ? [msg.current?.assetId].filter(Boolean) : []);
-      last8kBatch = { total: msg.total || 0, completedCount: msg.completed || 0, failedItems, samplePath: msg.result?.filename || last8kBatch?.samplePath || '', current: msg.current?.assetId || '' };
-      if (statusEl) statusEl.textContent = `完成 ${msg.completed || 0}/${msg.total || 0} · 失败 ${failedItems.join(',') || failed} · 当前 ${msg.current?.assetId || ''}`;
+      const failed = Number(msg.failed || 0);
+      const succeeded = Number(msg.succeeded || 0);
+      const processed = Number(msg.processed || 0);
+      const failedItems = Array.isArray(msg.failedItems) ? msg.failedItems : (last8kBatch?.failedItems || []);
+      last8kBatch = { total: msg.total || 0, processed, succeeded, completedCount: succeeded, failedCount: failed, failedItems, samplePath: msg.samplePath || last8kBatch?.samplePath || '', current: msg.current?.assetId || '' };
+      if (statusEl) statusEl.textContent = `成功 ${succeeded}/${msg.total || 0} · 失败 ${failed} · 处理 ${processed}/${msg.total || 0} · 当前 ${msg.current?.assetId || ''}`;
       sendHeartbeat();
-      if (msg.completed >= msg.total && msg.total) showPageToast(`8K 批量下载完成，共 ${msg.total} 张`);
+      if (processed >= msg.total && msg.total) showPageToast(`8K 批量下载完成，共成功 ${succeeded} 张，失败 ${failed} 张`);
       return false;
     }
     if (msg.type === 'FLOW_8K_ITEM_DONE' || msg.type === 'FLOW_8K_ITEM_ERROR') {

@@ -7,6 +7,7 @@ let longPollActive = false;
 let downloadPollActive = false;
 let active8kJob = null;
 let pending8kJob = null;
+let batchCancelled = false;
 let active8kTabId = null;
 let active8kBatch = null;
 
@@ -79,14 +80,16 @@ async function ackDownload(jobId, patch) {
 async function process8kJobs(jobs, tabId) {
   if (!Array.isArray(jobs) || !jobs.length || downloadPollActive) return;
   downloadPollActive = true;
+  batchCancelled = false;
   active8kTabId = tabId || active8kTabId;
-  active8kBatch = { total: jobs.length, completed: 0, failed: 0, startedAt: Date.now() };
+  active8kBatch = { total: jobs.length, processed: 0, succeeded: 0, failed: 0, failedItems: [], succeededItems: [], startedAt: Date.now() };
   try {
     for (const job of jobs) {
+      if (batchCancelled) break;
       if (!job?.id) continue;
       pending8kJob = { ...job, subDir: job.subDir || 'Flow-8K' };
       await ackDownload(job.id, { status: 'started' });
-      broadcast8k({ type: 'FLOW_8K_PROGRESS', status: 'running', completed: active8kBatch.completed, total: active8kBatch.total, current: job });
+      broadcast8k({ type: 'FLOW_8K_PROGRESS', status: 'running', processed: active8kBatch.processed, succeeded: active8kBatch.succeeded, failed: active8kBatch.failed, failedItems: active8kBatch.failedItems, samplePath: active8kBatch.samplePath || '', total: active8kBatch.total, current: job });
       let result;
       try {
         const resp = await chrome.tabs.sendMessage(active8kTabId, { type: 'FLOW_TRIGGER_WEB_8K', target: job, resolution: job.resolution || '8K', probeOnly: job.probeOnly === true });
@@ -97,13 +100,14 @@ async function process8kJobs(jobs, tabId) {
       const ok = !result?.error;
       if (active8kTabId) chrome.tabs.sendMessage(active8kTabId, { type: ok ? 'FLOW_8K_ITEM_DONE' : 'FLOW_8K_ITEM_ERROR', job, result }).catch(() => {});
       await ackDownload(job.id, ok ? { status: 'completed', ...(result || {}) } : { status: 'failed', note: result?.error || '下载失败' });
-      active8kBatch.completed += 1;
-      if (!ok) active8kBatch.failed += 1;
-      if (!ok) active8kBatch.failedItems = [...(active8kBatch.failedItems || []), job.assetId || job.id];
+      active8kBatch.processed += 1;
+      if (!ok) { active8kBatch.failed += 1; active8kBatch.failedItems.push(job.assetId || job.id); }
+      else { active8kBatch.succeeded += 1; active8kBatch.succeededItems.push(job.assetId || job.id); }
       if (ok && result?.filename) active8kBatch.samplePath = result.filename;
-      broadcast8k({ type: 'FLOW_8K_PROGRESS', status: ok ? 'completed' : 'failed', completed: active8kBatch.completed, total: active8kBatch.total, current: job, result, failed: active8kBatch.failed, failedItems: active8kBatch.failedItems || [], samplePath: active8kBatch.samplePath || '' });
+      broadcast8k({ type: 'FLOW_8K_PROGRESS', status: ok ? 'completed' : 'failed', processed: active8kBatch.processed, succeeded: active8kBatch.succeeded, failed: active8kBatch.failed, total: active8kBatch.total, current: job, result, failedItems: active8kBatch.failedItems, samplePath: active8kBatch.samplePath || '' });
       active8kJob = null;
       pending8kJob = null;
+      if (batchCancelled) break;
       await new Promise((resolve) => setTimeout(resolve, 1200));
     }
     await chrome.storage.local.set({ latest8kBatchReport: { ...active8kBatch, finishedAt: Date.now() } });
@@ -485,9 +489,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
       if (msg.type === 'FLOW_CANCEL_BATCH_8K_DOWNLOAD') {
+        batchCancelled = true;
         if (active8kJob?.cancel) active8kJob.cancel();
-        active8kJob = null;
-        active8kBatch = null;
         sendResponse({ ok: true });
         return;
       }

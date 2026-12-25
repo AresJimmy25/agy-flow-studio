@@ -722,6 +722,11 @@ export class FlowStore {
     const resolution = input.resolution === '1K' || input.resolution === '2K' || input.resolution === '4K' || input.resolution === '8K'
       ? input.resolution
       : '8K';
+    const matched = this.state.images.find((img) =>
+      (input.imageId && img.id === input.imageId) ||
+      (input.externalId && img.externalId === input.externalId) ||
+      (input.sourceUrl && img.sourceUrl === input.sourceUrl)
+    );
     const item: QueuedWebDownload = {
       id: `wd-${randomUUID().slice(0, 10)}`,
       assetId: input.assetId?.trim() || undefined,
@@ -734,6 +739,7 @@ export class FlowStore {
       createdAt: nowIso(),
       status: 'pending',
       probeOnly: input.probeOnly === true,
+      contentHash: matched?.contentHash,
     };
     this.state.queuedDownloads.unshift(item);
     if (this.state.queuedDownloads.length > 200) this.state.queuedDownloads = this.state.queuedDownloads.slice(0, 200);
@@ -842,10 +848,11 @@ export class FlowStore {
         existsSync(img.filePath)
     );
     if (existingByHash) {
-      if (externalId && !existingByHash.externalId) {
-        existingByHash.externalId = externalId;
-        this.saveState(false);
-      }
+      let healed = false;
+      if (externalId && existingByHash.externalId !== externalId) { existingByHash.externalId = externalId; healed = true; }
+      const sourceUrl = input.sourceUrl?.trim();
+      if (sourceUrl && existingByHash.sourceUrl !== sourceUrl) { existingByHash.sourceUrl = sourceUrl; healed = true; }
+      if (healed) this.saveState(true);
       return { image: { ...existingByHash }, created: false };
     }
 
