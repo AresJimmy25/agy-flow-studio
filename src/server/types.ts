@@ -15,7 +15,7 @@ export type AspectRatio =
   | '4:5'
   | '5:4';
 
-export type ImageSize = '1K' | '2K' | '4K';
+export type ImageSize = '1K' | '2K' | '4K' | '8K';
 export type BackgroundMode = 'auto' | 'opaque' | 'transparent';
 export type IngredientCategory = 'character' | 'scene' | 'style' | 'prop' | 'other';
 export type ImageSourceKind = 'studio' | 'chat' | 'import' | 'edit' | 'inpaint' | 'upscale' | 'flow-web';
@@ -103,6 +103,8 @@ export interface FlowImageRecord {
   accountLabel?: string;
   warnings?: string[];
   exportedPaths?: string[];
+  highResPath?: string;
+  highResSize?: ImageSize;
   createdAt: string;
 }
 
@@ -151,10 +153,33 @@ export interface BridgeStatus {
   boundFlowProjectId: string;
   heartbeat: BridgeHeartbeat;
   pendingPromptCount: number;
+  pendingDownloads?: QueuedWebDownload[];
   error?: string;
 }
 
 export type QueuedWebPromptStatus = 'pending' | 'submitted' | 'completed' | 'needs_action' | 'failed';
+
+export type QueuedWebDownloadStatus = 'pending' | 'started' | 'completed' | 'failed' | 'cancelled';
+
+export interface QueuedWebDownload {
+  id: string;
+  assetId?: string;
+  imageId?: string;
+  externalId?: string;
+  sourceUrl?: string;
+  flowProjectUrl?: string;
+  resolution: ImageSize;
+  subDir: string;
+  createdAt: string;
+  updatedAt?: string;
+  status: QueuedWebDownloadStatus;
+  localPath?: string;
+  filename?: string;
+  fileSize?: number;
+  mime?: string;
+  note?: string;
+  probeOnly?: boolean;
+}
 
 export interface QueuedWebPrompt {
   id: string;

@@ -1,9 +1,9 @@
 {
   "name": "agy-flow-studio",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": false,
   "type": "module",
-  "description": "Google Antigravity (反重力) Flow Studio plugin: Chrome MV3 bridge for flow.google.com credit/history sync plus Gemini native image creation, @Ingredients, multi-turn editing, and canvas brush mask inpainting.",
+  "description": "Google Antigravity (反重力) Flow Studio plugin: Chrome MV3 bridge for flow.google.com credit/history sync and 8K batch download, plus Gemini native image creation, @Ingredients, multi-turn editing, and canvas brush mask inpainting.",
   "author": "AresJ",
   "license": "MIT",
   "homepage": "https://github.com/AresJimmy25/agy-flow-studio",

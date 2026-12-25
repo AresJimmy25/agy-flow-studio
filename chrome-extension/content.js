@@ -11,6 +11,8 @@
   let activeJobWatch = null;
   let lastExecuteLog = null;
   let lastSyncDiag = null;
+  let lastDownloadDiag = null;
+  let last8kBatch = null;
 
   function queryAllDeep(selector, root = document, out = []) {
     if (!root) return out;
@@ -106,7 +108,7 @@
       const key = stableKeyForUrl(src, nw, nh);
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      out.push({ kind: 'img', el: img, src, key, width: nw, height: nh });
+      out.push({ kind: 'img', el: img, src, key, width: nw, height: nh, externalId: img.dataset.externalId || img.getAttribute('data-external-id') || img.getAttribute('data-id') || '' });
     }
 
     // 2. CSS background-image artwork cards
@@ -126,6 +128,173 @@
     }
 
     return out;
+  }
+
+  function normalizeFlowMediaToken(urlOrKey) {
+    const raw = String(urlOrKey || '');
+    const match = raw.match(/\/asb\/([^/?=]+)/i);
+    return match ? match[1].replace(/=s\d+(?:-rw)?$/i, '') : '';
+  }
+
+  async function findMediaCardByTarget(target) {
+    const wanted = target || {};
+    const wantedToken = normalizeFlowMediaToken(wanted.sourceUrl || wanted.externalId || wanted.key || '');
+    const matches = (c) => {
+      const token = normalizeFlowMediaToken(c.src || c.key || '');
+      return (wanted.externalId && c.externalId === wanted.externalId) ||
+        (wantedToken && token === wantedToken) ||
+        (wanted.sourceUrl && c.src === wanted.sourceUrl) ||
+        (wanted.key && c.key === wanted.key);
+    };
+    let candidates = collectMediaCandidates();
+    let found = candidates.find(matches);
+    if (found) return found;
+    const ancestors = [];
+    let node = document.scrollingElement;
+    for (const el of queryAllDeep('*')) {
+      if (el.scrollHeight > el.clientHeight + 80 && getComputedStyle(el).overflowY.match(/auto|scroll/i)) ancestors.push(el);
+    }
+    for (const container of [document.scrollingElement, ...ancestors.slice(0, 8)]) {
+      if (!container) continue;
+      if (isBlockedByLoginOrChallenge()) return null;
+      const original = container.scrollTop;
+      for (const direction of [1, -1]) {
+        container.scrollTop = direction > 0 ? 0 : container.scrollHeight;
+        const step = Math.max(320, Math.round(container.clientHeight * 0.8));
+        let previousScrollTop = container.scrollTop;
+        for (let i = 0; i < 90; i += 1) {
+          if (isBlockedByLoginOrChallenge()) return null;
+          candidates = collectMediaCandidates();
+          found = candidates.find(matches);
+          if (found) return found;
+          container.scrollTop += direction * step;
+          await new Promise((r) => setTimeout(r, 250));
+          if (container.scrollTop === previousScrollTop) break;
+          previousScrollTop = container.scrollTop;
+        }
+      }
+      container.scrollTop = original;
+    }
+    return null;
+  }
+
+  function visibleInteractive() {
+    return queryAllDeep('button, [role="button"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="listitem"] button, a').filter((el) => {
+      if (el.closest && el.closest('#flow-agy-dock')) return false;
+      const r = el.getBoundingClientRect();
+      const text = interactiveText(el);
+      return r.width > 8 && r.height > 8 && r.width <= 340 && r.height <= 120 && !el.querySelector('button, [role="menuitem"]') && text.length <= 120 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
+    });
+  }
+
+  function interactiveText(el) { return `${el?.getAttribute('aria-label') || ''} ${el?.getAttribute('title') || ''} ${el?.textContent || ''}`.replace(/\s+/g, ' ').trim(); }
+
+  function findSingleCardRoot(imgEl) {
+    let node = imgEl?.parentElement;
+    for (let depth = 0; node && depth < 8; depth += 1, node = node.parentElement) {
+      const images = [...node.querySelectorAll('img')].filter((img) => img.naturalWidth >= 120);
+      const leaves = [...node.querySelectorAll('button, [role="button"]')].filter((el) => {
+        const text = interactiveText(el);
+        return getComputedStyle(el).display !== 'none' && text.length <= 40 && !el.querySelector('button') && /download|下载|more_vert|favorite/i.test(text);
+      });
+      if (images.length <= 1 && leaves.length) return node;
+    }
+    return imgEl?.parentElement || imgEl;
+  }
+
+  function describeLeafButton(el) {
+    const r = el.getBoundingClientRect();
+    return { tag: el.tagName, aria: el.getAttribute('aria-label') || '', text: interactiveText(el), w: Math.round(r.width), h: Math.round(r.height), opacity: getComputedStyle(el).opacity };
+  }
+
+  function diffNewLeafControls(beforeSet) {
+    const controls = visibleInteractive().filter((el) => !beforeSet.has(el));
+    const mounted = queryAllDeep('[role="menu"] button, [role="menu"] [role="menuitem"], [role="listbox"] [role="option"]')
+      .filter((el) => !beforeSet.has(el));
+    return [...new Set([...controls, ...mounted])].filter((el) => {
+      const text = interactiveText(el);
+      return !el.querySelector('button, [role="menuitem"]') && text.length <= 120 && getComputedStyle(el).display !== 'none';
+    });
+  }
+
+  async function triggerWeb8kDownload(target, { resolution = '8K', probeOnly = false } = {}) {
+    const blocked = isBlockedByLoginOrChallenge();
+    if (blocked) return { ok: false, blocked, note: blocked };
+    const diag = { target, resolution, cardButtons: [], moreMenuItems: [], moreSubMenuItems: [], lightboxButtons: [], lightboxMenuItems: [], chosenElement: null, status: collectVisibleStatusText() };
+    const cand = await findMediaCardByTarget(target);
+    if (!cand?.el) { lastDownloadDiag = { ...diag, error: 'media_not_found' }; return { ok: false, note: '未找到目标图片', diag: lastDownloadDiag }; }
+    cand.el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const cardRoot = findSingleCardRoot(cand.el);
+    const cardButtons = [...cardRoot.querySelectorAll('button, [role="button"]')].filter((el) => getComputedStyle(el).display !== 'none' && !el.querySelector('button') && interactiveText(el).length <= 60);
+    diag.cardButtons = cardButtons.map(describeLeafButton);
+    const matchRes = resolution === '8K'
+      ? /\b8k\b|7680|8192|放大.{0,8}8k|upscale.{0,8}8k/i
+      : resolution === '4K' ? /\b4k\b|3840|4096|放大.{0,8}4k|upscale.{0,8}4k/i
+      : resolution === '2K' ? /\b2k\b|2560|2720|放大.{0,8}2k|upscale.{0,8}2k/i : /original|原图/i;
+    const directDownload = cardButtons.find((el) => /^(下载|download|file_download|get_app|save_alt)$/i.test(interactiveText(el)) || /下载|download/i.test(el.getAttribute('aria-label') || ''));
+    const moreBtn = cardButtons.find((el) => /更多选项|more_vert|more_horiz/i.test(interactiveText(el)) || /更多选项|more_vert|more_horiz/i.test(el.getAttribute('aria-label') || ''));
+    const closeLightboxIfOpen = async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      await new Promise((r) => setTimeout(r, 120));
+      const close = visibleInteractive().find((el) => { const r = el.getBoundingClientRect(); return /返回|back/i.test(el.getAttribute('aria-label') || '') || (/arrow_back/i.test(interactiveText(el)) && r.width <= 60 && r.height <= 60); });
+      if (close) { close.click(); await new Promise((r) => setTimeout(r, 500)); }
+      else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+    };
+    const capture = (els) => els.map((el) => { const r = el.getBoundingClientRect(); return { tag: el.tagName, role: el.getAttribute('role') || '', aria: el.getAttribute('aria-label') || '', text: interactiveText(el), w: Math.round(r.width), h: Math.round(r.height) }; });
+    const armDownload = () => new Promise((resolve) => chrome.runtime.sendMessage({ type: 'FLOW_8K_ARM_DOWNLOAD' }, () => resolve()));
+
+    // 2K/original can use Flow's fast native card download. Higher resolutions must use menus/viewer.
+    if (resolution === '2K' || resolution === 'original') {
+      if (!directDownload) return { ok: false, note: '未找到下载按钮', diag };
+      if (isBlockedByLoginOrChallenge()) return { ok: false, note: '页面出现登录或校验', diag };
+      directDownload.click();
+      lastDownloadDiag = { ...diag, chosenElement: interactiveText(directDownload) };
+      sendHeartbeat();
+      return { ok: true, diag: lastDownloadDiag };
+    }
+
+    const beforeLb = new Set(visibleInteractive());
+    if (isBlockedByLoginOrChallenge()) return { ok: false, note: '页面出现登录或校验', diag };
+    const clickable = cand.el.closest('a, [role="button"]') || cand.el;
+    clickable.click();
+    await new Promise((r) => setTimeout(r, 550));
+    const lbBtns = diffNewLeafControls(beforeLb);
+    diag.lightboxButtons = capture(lbBtns);
+    let lbChoice = lbBtns.find((el) => matchRes.test(interactiveText(el)));
+    if (lbChoice && !probeOnly) {
+      await armDownload();
+      lbChoice.click();
+      lastDownloadDiag = { ...diag, chosenElement: interactiveText(lbChoice) };
+      sendHeartbeat();
+      return { ok: true, diag: lastDownloadDiag };
+    }
+    const lbTrigger = lbBtns.find((el) => /下载|download|file_download|get_app|放大|upscale|resolution|分辨率|更多选项|more_vert/i.test(interactiveText(el)));
+    if (lbTrigger) {
+      const beforeLbMenu = new Set(visibleInteractive());
+      if (isBlockedByLoginOrChallenge()) return { ok: false, note: '页面出现登录或校验', diag };
+      lbTrigger.click();
+      await new Promise((r) => setTimeout(r, 400));
+      const lbMenu = diffNewLeafControls(beforeLbMenu);
+      diag.lightboxMenuItems = capture(lbMenu);
+      lbChoice = lbMenu.find((el) => matchRes.test(interactiveText(el)));
+      if (lbChoice && !probeOnly) {
+        await armDownload();
+        lbChoice.click();
+        lastDownloadDiag = { ...diag, chosenElement: interactiveText(lbChoice) };
+        sendHeartbeat();
+        return { ok: true, diag: lastDownloadDiag };
+      }
+    }
+    if (probeOnly) {
+      await closeLightboxIfOpen();
+      lastDownloadDiag = diag;
+      sendHeartbeat();
+      return { ok: true, probeOnly: true, diag };
+    }
+    await closeLightboxIfOpen();
+    lastDownloadDiag = { ...diag, error: 'resolution_item_not_found' };
+    sendHeartbeat();
+    return { ok: false, note: `未在更多菜单或大图预览中看到 ${resolution} 选项，已记录精确按钮清单到诊断`, diag: lastDownloadDiag };
   }
 
   function extractPromptNearEl(el) {
@@ -696,6 +865,8 @@
       },
       lastExecuteLog,
       lastSyncDiag,
+      lastDownloadDiag,
+      last8kBatch,
     };
   }
 
@@ -893,6 +1064,7 @@
         <span class="flow-agy-dot warn" id="flow-agy-dot"></span>
         <span class="flow-agy-label" id="flow-agy-status">连接 Antigravity…</span>
         <button class="flow-agy-btn" id="flow-agy-sync-now" title="扫描当前 Flow 项目页全部作品并同步到 Antigravity">同步画廊</button>
+        <button class="flow-agy-btn" id="flow-agy-8k-toggle" title="8K 批量下载">8K 批量</button>
         <label class="flow-agy-auto" title="生成新图时自动同步回 Antigravity Flow Studio">
           <input type="checkbox" id="flow-agy-auto" checked />
           <span>自动</span>
@@ -906,6 +1078,44 @@
     syncBtnEl = document.getElementById('flow-agy-sync-now');
     autoToggleEl = document.getElementById('flow-agy-auto');
     toastEl = document.getElementById('flow-agy-toast');
+
+    const eightKToggle = document.getElementById('flow-agy-8k-toggle');
+    const drawer = document.createElement('div');
+    drawer.className = 'flow-agy-8k-drawer';
+    drawer.innerHTML = '<button id="flow-agy-8k-probe">探测 8K 按钮</button><button id="flow-agy-8k-test">测试 1 张 8K</button><div><textarea id="flow-agy-8k-manifest" placeholder="[{ &quot;assetId&quot;, &quot;imageId&quot;, &quot;externalId&quot;, &quot;sourceUrl&quot; }]"></textarea><label class="flow-agy-file-btn">导入清单 .json<input id="flow-agy-8k-file" type="file" accept=".json,application/json" /></label></div><div><button id="flow-agy-8k-start">开始批量 8K 下载</button><button id="flow-agy-8k-stop">停止</button></div><div id="flow-agy-8k-status">完成 0/0 · 失败 0</div>';
+    root.insertBefore(drawer, root.querySelector('.flow-agy-pill'));
+    eightKToggle.addEventListener('click', () => drawer.classList.toggle('show'));
+    const status8k = drawer.querySelector('#flow-agy-8k-status');
+    const topVisibleCandidate = () => {
+      const candidates = collectMediaCandidates();
+      return candidates.find((item) => { const r = item.el.getBoundingClientRect(); return r.top >= 0 && r.top < window.innerHeight; }) || candidates[0];
+    };
+    drawer.querySelector('#flow-agy-8k-probe').addEventListener('click', async () => {
+      const newest = topVisibleCandidate();
+      const resp = await new Promise((resolve) => chrome.runtime.sendMessage({ type: 'FLOW_PROBE_CARD_8K_DOM', target: { sourceUrl: newest?.src, externalId: newest?.externalId, key: newest?.key } }, resolve));
+      lastDownloadDiag = resp?.diag || lastDownloadDiag;
+      sendHeartbeat(); showPageToast(resp?.ok ? '已探测 8K 控件' : (resp?.note || '探测失败'));
+    });
+    drawer.querySelector('#flow-agy-8k-test').addEventListener('click', () => {
+      const newest = topVisibleCandidate();
+      if (!newest) return showPageToast('当前没有可用图片');
+      chrome.runtime.sendMessage({ type: 'FLOW_START_BATCH_8K_DOWNLOAD', items: [{ sourceUrl: newest.src, externalId: newest.externalId, assetId: 'TEST_8K', imageId: normalizeFlowMediaToken(newest.src).slice(0, 12) || 'newest' }], subDir: 'Flow-8K' });
+    });
+    drawer.querySelector('#flow-agy-8k-file').addEventListener('change', async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try { drawer.querySelector('#flow-agy-8k-manifest').value = await file.text(); }
+      catch { showPageToast('无法读取 JSON 清单'); }
+    });
+    drawer.querySelector('#flow-agy-8k-start').addEventListener('click', () => {
+      try {
+        const items = JSON.parse(drawer.querySelector('#flow-agy-8k-manifest').value || '[]');
+        if (!Array.isArray(items) || !items.length) throw new Error('manifest 为空');
+        chrome.runtime.sendMessage({ type: 'FLOW_START_BATCH_8K_DOWNLOAD', items, subDir: 'Flow-8K' });
+        status8k.textContent = `完成 0/${items.length} · 已开始`;
+      } catch (err) { showPageToast(err.message || 'JSON 无效'); }
+    });
+    drawer.querySelector('#flow-agy-8k-stop').addEventListener('click', () => chrome.runtime.sendMessage({ type: 'FLOW_CANCEL_BATCH_8K_DOWNLOAD' }));
 
     syncBtnEl.addEventListener('click', () => void scanAndSync(true));
     autoToggleEl.addEventListener('change', () => {
@@ -1091,6 +1301,29 @@
     if (msg.type === 'FLOW_TRIGGER_SCAN') {
       void scanAndSync(true).then((r) => sendResponse({ ok: true, ...r }));
       return true;
+    }
+    if (msg.type === 'FLOW_TRIGGER_WEB_8K') {
+      void triggerWeb8kDownload(msg.target, { resolution: msg.resolution || '8K', probeOnly: msg.probeOnly === true }).then((r) => sendResponse(r));
+      return true;
+    }
+    if (msg.type === 'FLOW_8K_PROGRESS') {
+      const statusEl = document.querySelector('#flow-agy-8k-status');
+      const failed = Number(msg.failed || 0) + (msg.status === 'failed' ? 1 : 0);
+      const failedItems = msg.failedItems || (msg.result?.error ? [msg.current?.assetId].filter(Boolean) : []);
+      last8kBatch = { total: msg.total || 0, completedCount: msg.completed || 0, failedItems, samplePath: msg.result?.filename || last8kBatch?.samplePath || '', current: msg.current?.assetId || '' };
+      if (statusEl) statusEl.textContent = `完成 ${msg.completed || 0}/${msg.total || 0} · 失败 ${failedItems.join(',') || failed} · 当前 ${msg.current?.assetId || ''}`;
+      sendHeartbeat();
+      if (msg.completed >= msg.total && msg.total) showPageToast(`8K 批量下载完成，共 ${msg.total} 张`);
+      return false;
+    }
+    if (msg.type === 'FLOW_8K_ITEM_DONE' || msg.type === 'FLOW_8K_ITEM_ERROR') {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      setTimeout(() => {
+        const back = visibleInteractive().find((el) => /返回|back/i.test(el.getAttribute('aria-label') || '') || /arrow_back/i.test(interactiveText(el)));
+        if (back) back.click(); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      }, 120);
+      if (msg.type === 'FLOW_8K_ITEM_ERROR') showPageToast(msg.result?.error || '8K 下载失败');
+      return false;
     }
     return false;
   });

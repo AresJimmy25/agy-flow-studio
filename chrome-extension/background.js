@@ -4,6 +4,121 @@ const POLL_ALARM = 'flow-studio-poll-prompts';
 
 const inFlightJobIds = new Set();
 let longPollActive = false;
+let downloadPollActive = false;
+let active8kJob = null;
+let pending8kJob = null;
+let active8kTabId = null;
+let active8kBatch = null;
+
+function broadcast8k(message) {
+  if (active8kTabId) chrome.tabs.sendMessage(active8kTabId, message).catch(() => {});
+}
+
+function sanitizeDownloadPart(value, fallback) {
+  const clean = String(value || '').trim().replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').replace(/^\.+/, '').slice(0, 80);
+  return clean || fallback;
+}
+
+function inferDownloadExt(item) {
+  const filename = String(item?.filename || '').split(/[\\/]/).pop() || '';
+  const ext = filename.match(/\.[a-z0-9]{2,8}$/i)?.[0];
+  if (ext) return ext.toLowerCase();
+  const mime = String(item?.mime || item?.mimeType || '').toLowerCase();
+  return mime.includes('jpeg') ? '.jpg' : mime.includes('webp') ? '.webp' : '.png';
+}
+
+chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+  if (!active8kJob || !active8kJob.clickedAt || Date.now() < active8kJob.clickedAt - 2000) return;
+  const subDir = sanitizeDownloadPart(active8kJob.subDir, 'Flow-8K');
+  const prefix = `${sanitizeDownloadPart(active8kJob.assetId || 'asset', 'asset')}__${sanitizeDownloadPart(active8kJob.imageId || active8kJob.externalId || 'image', 'image')}`;
+  suggest({ filename: `${subDir}/${prefix}${inferDownloadExt(item)}`, conflictAction: 'overwrite' });
+});
+
+const observedDownloads = new Map();
+chrome.downloads.onCreated.addListener((item) => {
+  if (!active8kJob || !active8kJob.clickedAt || (item.startTime && Date.parse(item.startTime) < active8kJob.clickedAt - 2000)) return;
+  observedDownloads.set(item.id, { job: active8kJob, startedAt: Date.now(), filename: item.filename });
+});
+chrome.downloads.onChanged.addListener(async (delta) => {
+  const tracked = observedDownloads.get(delta.id);
+  if (!tracked) return;
+  const state = delta.state?.current;
+  if (delta.filename?.current) tracked.filename = delta.filename.current;
+  if (state === 'complete' || state === 'interrupted') {
+    observedDownloads.delete(delta.id);
+    if (active8kJob?.id === tracked.job.id) {
+      let completedItem = null;
+      if (state === 'complete') {
+        try { completedItem = (await chrome.downloads.search({ id: delta.id }))[0] || null; } catch {}
+      }
+      const result = state === 'complete'
+        ? { filename: completedItem?.filename || tracked.filename, fileSize: completedItem?.fileSize || delta.fileSize?.current || 0, mime: inferDownloadExt(completedItem || { filename: tracked.filename }), status: 'completed' }
+        : { error: 'Chrome 下载被中断', status: 'failed' };
+      if (tracked.job.resolve) tracked.job.resolve(result);
+      else tracked.job.downloadResult = result;
+    }
+  }
+});
+
+async function waitFor8kDownload(job, timeoutMs = 150000) {
+  if (job.downloadResult) return job.downloadResult;
+  return await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (active8kJob?.id === job.id) active8kJob.resolve = null;
+      resolve({ error: '等待 8K 下载超时' });
+    }, timeoutMs);
+    job.cancel = () => { clearTimeout(timer); resolve({ error: '已停止 8K 批量下载' }); };
+    job.resolve = (result) => { clearTimeout(timer); resolve(result); };
+  });
+}
+
+async function ackDownload(jobId, patch) {
+  try { await bridgeFetch(`/download-jobs/${encodeURIComponent(jobId)}/ack`, { method: 'POST', body: JSON.stringify(patch) }); } catch {}
+}
+
+async function process8kJobs(jobs, tabId) {
+  if (!Array.isArray(jobs) || !jobs.length || downloadPollActive) return;
+  downloadPollActive = true;
+  active8kTabId = tabId || active8kTabId;
+  active8kBatch = { total: jobs.length, completed: 0, failed: 0, startedAt: Date.now() };
+  try {
+    for (const job of jobs) {
+      if (!job?.id) continue;
+      pending8kJob = { ...job, subDir: job.subDir || 'Flow-8K' };
+      await ackDownload(job.id, { status: 'started' });
+      broadcast8k({ type: 'FLOW_8K_PROGRESS', status: 'running', completed: active8kBatch.completed, total: active8kBatch.total, current: job });
+      let result;
+      try {
+        const resp = await chrome.tabs.sendMessage(active8kTabId, { type: 'FLOW_TRIGGER_WEB_8K', target: job, resolution: job.resolution || '8K', probeOnly: job.probeOnly === true });
+        if (!resp?.ok) throw new Error(resp?.note || '未找到 8K 下载控件');
+        if (job.probeOnly) result = { probeOnly: true, diag: resp.diag };
+        else result = await waitFor8kDownload(active8kJob);
+      } catch (err) { result = { error: err instanceof Error ? err.message : String(err) }; }
+      const ok = !result?.error;
+      if (active8kTabId) chrome.tabs.sendMessage(active8kTabId, { type: ok ? 'FLOW_8K_ITEM_DONE' : 'FLOW_8K_ITEM_ERROR', job, result }).catch(() => {});
+      await ackDownload(job.id, ok ? { status: 'completed', ...(result || {}) } : { status: 'failed', note: result?.error || '下载失败' });
+      active8kBatch.completed += 1;
+      if (!ok) active8kBatch.failed += 1;
+      if (!ok) active8kBatch.failedItems = [...(active8kBatch.failedItems || []), job.assetId || job.id];
+      if (ok && result?.filename) active8kBatch.samplePath = result.filename;
+      broadcast8k({ type: 'FLOW_8K_PROGRESS', status: ok ? 'completed' : 'failed', completed: active8kBatch.completed, total: active8kBatch.total, current: job, result, failed: active8kBatch.failed, failedItems: active8kBatch.failedItems || [], samplePath: active8kBatch.samplePath || '' });
+      active8kJob = null;
+      pending8kJob = null;
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+    }
+    await chrome.storage.local.set({ latest8kBatchReport: { ...active8kBatch, finishedAt: Date.now() } });
+  } finally { active8kJob = null; pending8kJob = null; downloadPollActive = false; }
+}
+
+async function pollDownloads(tabId, source) {
+  try {
+    const jobs = source?.pendingDownloads || (await bridgeFetch('/pending-downloads', { method: 'GET' })).pendingDownloads;
+    if (Array.isArray(jobs) && jobs.length) await process8kJobs(jobs, tabId);
+  } catch (err) {
+    // Older bridge versions return 404 for this endpoint. Ignore it so prompt polling remains healthy.
+    if (!String(err?.message || '').includes('HTTP 404')) return;
+  }
+}
 
 async function getConfig() {
   const data = await chrome.storage.local.get([
@@ -267,6 +382,7 @@ async function pollOnceFromAlarm() {
     if (Array.isArray(res.pendingPrompts) && res.pendingPrompts.length > 0) {
       await executePendingJobs(res.pendingPrompts);
     }
+    void pollDownloads();
     void runLongPollLoop();
   } catch {
     // bridge offline
@@ -345,6 +461,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (Array.isArray(data.pendingPrompts) && data.pendingPrompts.length > 0) {
           void executePendingJobs(data.pendingPrompts, sender.tab?.id);
         }
+        void pollDownloads(sender.tab?.id, data);
         void runLongPollLoop(sender.tab?.id);
         sendResponse({ ok: true, data });
         return;
@@ -353,6 +470,35 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.type === 'FLOW_ACK_JOB') {
         await ackJob(msg.jobId, msg.status, msg.note, msg.resultImageId);
         sendResponse({ ok: true });
+        return;
+      }
+
+      if (msg.type === 'FLOW_START_BATCH_8K_DOWNLOAD') {
+        const jobs = Array.isArray(msg.items) ? msg.items.map((item) => ({ ...item, id: item.id || `direct-${Date.now()}-${Math.random()}`, resolution: msg.resolution || '8K', subDir: msg.subDir || 'Flow-8K' })) : [];
+        await process8kJobs(jobs, sender.tab?.id);
+        sendResponse({ ok: true });
+        return;
+      }
+      if (msg.type === 'FLOW_8K_ARM_DOWNLOAD') {
+        if (pending8kJob) active8kJob = { ...pending8kJob, clickedAt: Date.now() };
+        sendResponse({ ok: Boolean(active8kJob) });
+        return;
+      }
+      if (msg.type === 'FLOW_CANCEL_BATCH_8K_DOWNLOAD') {
+        if (active8kJob?.cancel) active8kJob.cancel();
+        active8kJob = null;
+        active8kBatch = null;
+        sendResponse({ ok: true });
+        return;
+      }
+      if (msg.type === 'FLOW_GET_8K_STATUS') {
+        const saved = await chrome.storage.local.get('latest8kBatchReport');
+        sendResponse({ ok: true, active: active8kBatch, report: saved.latest8kBatchReport || null });
+        return;
+      }
+      if (msg.type === 'FLOW_PROBE_CARD_8K_DOM') {
+        const resp = await chrome.tabs.sendMessage(sender.tab.id, { type: 'FLOW_TRIGGER_WEB_8K', target: msg.target, resolution: '8K', probeOnly: true });
+        sendResponse(resp || { ok: false });
         return;
       }
 

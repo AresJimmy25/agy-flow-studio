@@ -32,6 +32,8 @@ import type {
   IngredientCategory,
   ProtocolType,
   QueuedWebPrompt,
+  QueuedWebDownload,
+  QueuedWebDownloadStatus,
   StudioPreferences,
   SyncWebItemInput,
 } from './types.js';
@@ -52,6 +54,7 @@ interface PersistedState {
   accounts: AccountPublicInfo[];
   preferences: StudioPreferences;
   queuedPrompts: QueuedWebPrompt[];
+  queuedDownloads: QueuedWebDownload[];
   heartbeat?: Omit<BridgeHeartbeat, 'connected'>;
 }
 
@@ -399,6 +402,7 @@ export class FlowStore {
             ...(raw.preferences ?? {}),
           },
           queuedPrompts: Array.isArray(raw.queuedPrompts) ? raw.queuedPrompts : [],
+          queuedDownloads: Array.isArray(raw.queuedDownloads) ? raw.queuedDownloads : [],
           heartbeat: raw.heartbeat,
         };
       } catch {
@@ -419,6 +423,7 @@ export class FlowStore {
       accounts: [],
       preferences: { ...DEFAULT_PREFERENCES },
       queuedPrompts: [],
+      queuedDownloads: [],
     };
   }
 
@@ -701,6 +706,80 @@ export class FlowStore {
     item.updatedAt = nowIso();
     this.saveState(true);
     return true;
+  }
+
+  enqueueWebDownload(input: {
+    assetId?: string;
+    imageId?: string;
+    externalId?: string;
+    sourceUrl?: string;
+    flowProjectUrl?: string;
+    resolution?: ImageSize;
+    subDir?: string;
+    probeOnly?: boolean;
+  }): QueuedWebDownload {
+    this.reloadIfChanged();
+    const resolution = input.resolution === '1K' || input.resolution === '2K' || input.resolution === '4K' || input.resolution === '8K'
+      ? input.resolution
+      : '8K';
+    const item: QueuedWebDownload = {
+      id: `wd-${randomUUID().slice(0, 10)}`,
+      assetId: input.assetId?.trim() || undefined,
+      imageId: input.imageId?.trim() || undefined,
+      externalId: input.externalId?.trim() || undefined,
+      sourceUrl: input.sourceUrl?.trim() || undefined,
+      flowProjectUrl: input.flowProjectUrl?.trim() || this.state.preferences.boundFlowProjectUrl,
+      resolution,
+      subDir: sanitizeSlug(input.subDir || 'Flow-8K', 'Flow-8K'),
+      createdAt: nowIso(),
+      status: 'pending',
+      probeOnly: input.probeOnly === true,
+    };
+    this.state.queuedDownloads.unshift(item);
+    if (this.state.queuedDownloads.length > 200) this.state.queuedDownloads = this.state.queuedDownloads.slice(0, 200);
+    this.saveState(true);
+    return { ...item };
+  }
+
+  listQueuedDownloads(onlyPending = false): QueuedWebDownload[] {
+    this.reloadIfChanged();
+    const list = onlyPending
+      ? this.state.queuedDownloads.filter((q) => q.status === 'pending' || q.status === 'started')
+      : this.state.queuedDownloads;
+    return list.map((q) => ({ ...q }));
+  }
+
+  ackQueuedDownload(id: string, patch: Partial<QueuedWebDownload>): QueuedWebDownload | null {
+    this.reloadIfChanged();
+    const item = this.state.queuedDownloads.find((q) => q.id === id);
+    if (!item) return null;
+    const allowed: QueuedWebDownloadStatus[] = ['pending', 'started', 'completed', 'failed', 'cancelled'];
+    if (typeof patch.status === 'string' && allowed.includes(patch.status as QueuedWebDownloadStatus)) item.status = patch.status as QueuedWebDownloadStatus;
+    for (const key of ['localPath', 'filename', 'mime', 'note'] as const) {
+      if (typeof patch[key] === 'string') item[key] = patch[key];
+    }
+    if (typeof patch.fileSize === 'number' && Number.isFinite(patch.fileSize)) item.fileSize = patch.fileSize;
+    item.updatedAt = nowIso();
+    if (item.status === 'completed' && item.localPath && existsSync(item.localPath)) {
+      try {
+        const dims = readImageDimensions(readFileSync(item.localPath));
+        const match = this.state.images.find((img) =>
+          (item.imageId && img.id === item.imageId) ||
+          (item.externalId && img.externalId === item.externalId)
+        );
+        if (match) {
+          match.highResPath = item.localPath;
+          match.highResSize = item.resolution;
+          if (dims.width) match.width = dims.width;
+          if (dims.height) match.height = dims.height;
+          if (dims.width && dims.height) match.imageSize = item.resolution;
+        }
+      } catch {
+        // Keep acknowledgement successful even when a downloaded file is unavailable.
+      }
+    }
+    this.saveState(true);
+    return { ...item };
   }
 
   // ---------------- Sync From Flow Web Tab ----------------

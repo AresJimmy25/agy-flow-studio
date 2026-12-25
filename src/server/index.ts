@@ -30,7 +30,7 @@ import type {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = resolve(__dirname, '..');
 const EXTENSION_DIR = join(PLUGIN_ROOT, 'chrome-extension');
-const PLUGIN_VERSION = '1.1.0';
+const PLUGIN_VERSION = '1.2.0';
 const APP_URI = 'ui://flow-studio/app.html';
 
 const VALID_ASPECT_RATIOS = new Set<AspectRatio>([
@@ -45,7 +45,7 @@ const VALID_ASPECT_RATIOS = new Set<AspectRatio>([
   '4:5',
   '5:4',
 ]);
-const VALID_IMAGE_SIZES = new Set<ImageSize>(['1K', '2K', '4K']);
+const VALID_IMAGE_SIZES = new Set<ImageSize>(['1K', '2K', '4K', '8K']);
 const VALID_BACKGROUNDS = new Set<BackgroundMode>(['auto', 'opaque', 'transparent']);
 const VALID_CATEGORIES = new Set<IngredientCategory>(['character', 'scene', 'style', 'prop', 'other']);
 const VALID_PROTOCOLS = new Set<ProtocolType>(['gemini', 'openai-chat', 'openai-images']);
@@ -278,7 +278,7 @@ const STUDIO_TOOLS = [
           type: 'string',
           enum: ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9', '4:5', '5:4'],
         },
-        imageSize: { type: 'string', enum: ['1K', '2K', '4K'] },
+        imageSize: { type: 'string', enum: ['1K', '2K', '4K', '8K'] },
         background: { type: 'string', enum: ['auto', 'opaque', 'transparent'] },
         batchCount: { type: 'integer', minimum: 1, maximum: 4 },
         ingredientIds: { type: 'array', items: { type: 'string' } },
@@ -307,6 +307,23 @@ const STUDIO_TOOLS = [
         ingredientCategory: { type: 'string', enum: ['character', 'scene', 'style', 'prop', 'other'] },
       },
       required: ['localPath'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'flow_download_web_8k',
+    title: 'Download Flow Web Images in 8K',
+    description: '在用户已登录的 Flow Chrome 标签页中按顺序触发网页图片下载或探测 8K 下载控件。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        items: { type: 'array', items: { type: 'object' } },
+        imageIds: { type: 'array', items: { type: 'string' } },
+        resolution: { type: 'string', enum: ['1K', '2K', '4K', '8K'], default: '8K' },
+        subDir: { type: 'string', default: 'Flow-8K' },
+        probeOnly: { type: 'boolean', default: false },
+        flowProjectUrl: { type: 'string' },
+      },
       additionalProperties: false,
     },
   },
@@ -972,6 +989,37 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           `已同步至 Flow Studio（imageId: ${record.id}${ingredient ? `，同时加入参考素材 @${ingredient.slug}` : ''}）。`,
           { image: record, ingredient }
         );
+      }
+
+      case 'flow_download_web_8k': {
+        const resolution = asImageSize(args.resolution, '8K');
+        const subDir = typeof args.subDir === 'string' && args.subDir.trim() ? args.subDir.trim() : 'Flow-8K';
+        const probeOnly = args.probeOnly === true;
+        const rawItems = Array.isArray(args.items) ? args.items : [];
+        const imageIds = Array.isArray(args.imageIds)
+          ? args.imageIds.filter((x): x is string => typeof x === 'string' && Boolean(x.trim())).map((x) => x.trim())
+          : [];
+        const items = rawItems.length > 0
+          ? rawItems.filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object')
+          : imageIds.map((imageId) => ({ imageId } as Record<string, unknown>));
+        if (items.length === 0) return errJson('请提供 items 或 imageIds。');
+        const queued = items.map((item) => store.enqueueWebDownload({
+          assetId: typeof item.assetId === 'string' ? item.assetId : undefined,
+          imageId: typeof item.imageId === 'string' ? item.imageId : undefined,
+          externalId: typeof item.externalId === 'string' ? item.externalId : undefined,
+          sourceUrl: typeof item.sourceUrl === 'string' ? item.sourceUrl : undefined,
+          flowProjectUrl: typeof args.flowProjectUrl === 'string' ? args.flowProjectUrl : undefined,
+          resolution,
+          subDir,
+          probeOnly,
+        }));
+        bridge.notifyNewDownload();
+        return okJson(`已排队 ${queued.length} 个网页 ${resolution} 下载任务，Chrome 扩展将按顺序处理。`, {
+          queued,
+          count: queued.length,
+          resolution,
+          probeOnly,
+        });
       }
 
       // ================= App-Only Handlers =================

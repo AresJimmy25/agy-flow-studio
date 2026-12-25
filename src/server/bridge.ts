@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { FlowStore } from './store.js';
 import type { BridgeStatus, SyncWebItemInput } from './types.js';
 
-const MAX_BODY_BYTES = 28 * 1024 * 1024; // 28 MiB for high-res synced image
+const MAX_BODY_BYTES = 80 * 1024 * 1024;
 
 function constantTimeTokenMatch(provided: string, expected: string): boolean {
   const a = Buffer.from(provided, 'utf8');
@@ -57,6 +57,7 @@ export class FlowLocalBridgeServer {
   private readonly store: FlowStore;
   private readonly extensionDir: string;
   private promptWaiters = new Set<() => void>();
+  private downloadWaiters = new Set<() => void>();
 
   constructor(store: FlowStore, extensionDir: string) {
     this.store = store;
@@ -68,6 +69,11 @@ export class FlowLocalBridgeServer {
       wake();
     }
     this.promptWaiters.clear();
+  }
+
+  public notifyNewDownload(): void {
+    for (const wake of this.downloadWaiters) wake();
+    this.downloadWaiters.clear();
   }
 
   private enrichPendingPrompts() {
@@ -113,6 +119,7 @@ export class FlowLocalBridgeServer {
       boundFlowProjectId: prefs.boundFlowProjectId,
       heartbeat: this.store.getHeartbeat(),
       pendingPromptCount: this.store.listQueuedPrompts(true).length,
+      pendingDownloads: this.store.listQueuedDownloads(true),
       error: this.lastError,
     };
   }
@@ -234,6 +241,7 @@ export class FlowLocalBridgeServer {
             boundFlowProjectUrl: prefs.boundFlowProjectUrl,
             boundFlowProjectId: prefs.boundFlowProjectId,
             pendingPrompts: this.store.listQueuedPrompts(true),
+            pendingDownloads: this.store.listQueuedDownloads(true),
           },
           origin
         );
@@ -257,6 +265,7 @@ export class FlowLocalBridgeServer {
             ok: true,
             heartbeat,
             pendingPrompts: this.enrichPendingPrompts(),
+            pendingDownloads: this.store.listQueuedDownloads(true),
             revision: this.store.getRevision(),
           },
           origin
@@ -315,6 +324,45 @@ export class FlowLocalBridgeServer {
         return;
       }
 
+      if (req.method === 'GET' && path === '/pending-downloads') {
+        const waitMs = Math.max(0, Math.min(25_000, Number(urlObj.searchParams.get('wait') || 0)));
+        let pending = this.store.listQueuedDownloads(true);
+        if (pending.length === 0 && waitMs > 0) {
+          await new Promise<void>((resolveWait) => {
+            const done = () => {
+              clearTimeout(timer);
+              this.downloadWaiters.delete(done);
+              resolveWait();
+            };
+            const timer = setTimeout(done, waitMs);
+            this.downloadWaiters.add(done);
+            req.once('close', done);
+          });
+          pending = this.store.listQueuedDownloads(true);
+        }
+        sendJson(res, 200, { ok: true, pendingDownloads: pending }, origin);
+        return;
+      }
+
+      const downloadAckMatch = path.match(/^\/download-jobs\/([a-zA-Z0-9_-]+)\/ack$/);
+      if (req.method === 'POST' && downloadAckMatch) {
+        const body = (await readJsonBody(req)) as Record<string, unknown>;
+        const updated = this.store.ackQueuedDownload(downloadAckMatch[1], {
+          status: typeof body.status === 'string' ? body.status as any : undefined,
+          localPath: typeof body.localPath === 'string' ? body.localPath : undefined,
+          filename: typeof body.filename === 'string' ? body.filename : undefined,
+          fileSize: typeof body.fileSize === 'number' ? body.fileSize : undefined,
+          mime: typeof body.mime === 'string' ? body.mime : undefined,
+          note: typeof body.note === 'string' ? body.note : undefined,
+        });
+        if (!updated) {
+          sendJson(res, 404, { ok: false, error: '未找到下载任务' }, origin);
+          return;
+        }
+        sendJson(res, 200, { ok: true, item: updated, revision: this.store.getRevision() }, origin);
+        return;
+      }
+
       const ackMatch = path.match(/^\/pending-prompts\/([a-zA-Z0-9_-]+)\/ack$/);
       if (req.method === 'POST' && ackMatch) {
         const promptId = ackMatch[1];
@@ -341,7 +389,7 @@ export class FlowLocalBridgeServer {
       sendJson(res, 404, { ok: false, error: 'Not found' }, origin);
     } catch (err) {
       if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
-        sendJson(res, 413, { ok: false, error: '图片体积超出 28 MB 上限' }, origin);
+        sendJson(res, 413, { ok: false, error: '图片体积超出 80 MB 上限' }, origin);
         return;
       }
       sendJson(
